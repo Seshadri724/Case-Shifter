@@ -1,0 +1,18 @@
+{
+  "name": "Case Shifter Protocol",
+  "short_name": "Case Shifter",
+  "description": "No-AI private text operations for case conversion, cleanup, encoding, JSON formatting, and local pipelines.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#080a0f",
+  "theme_color": "#080a0f",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

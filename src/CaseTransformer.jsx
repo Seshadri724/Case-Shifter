@@ -1,621 +1,534 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
-const toTitleCase = (text) =>
-  text.replace(/\b([a-zA-Z])([a-zA-Z']*)\b/g, (_, first, rest) => {
+const STORAGE_KEY = "case-shifter-protocol-presets";
+
+function getWords(text) {
+  return text
+    .trim()
+    .replace(/['’]/g, "")
+    .replace(/[^a-zA-Z0-9]+/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+function capitalize(word) {
+  return word ? word.charAt(0).toUpperCase() + word.slice(1).toLowerCase() : "";
+}
+
+function titleCase(text) {
+  return text.replace(/\b([a-zA-Z])([a-zA-Z']*)\b/g, (_, first, rest) => {
     return first.toUpperCase() + rest.toLowerCase();
   });
+}
 
-const toSentenceCase = (text) =>
-  text
+function sentenceCase(text) {
+  return text
     .toLowerCase()
     .replace(/(^\s*[a-z])|([.!?]\s+[a-z])/g, (match) => match.toUpperCase());
+}
 
-const toToggleCase = (text) =>
-  text
-    .split("")
-    .map((char) => {
-      if (char >= "a" && char <= "z") return char.toUpperCase();
-      if (char >= "A" && char <= "Z") return char.toLowerCase();
-      return char;
-    })
-    .join("");
-
-const toAlternatingCase = (text) => {
-  let index = 0;
-  return text.replace(/[a-zA-Z]/g, (char) => {
-    const next = index % 2 === 0 ? char.toLowerCase() : char.toUpperCase();
-    index += 1;
-    return next;
-  });
-};
-
-const toCamelCase = (text) => {
-  const words = text
-    .trim()
-    .replace(/[^a-zA-Z0-9\s_-]/g, " ")
-    .split(/[\s_-]+/)
-    .filter(Boolean)
-    .map((w) => w.toLowerCase());
-
+function camelCase(text) {
+  const words = getWords(text).map((word) => word.toLowerCase());
   if (!words.length) return "";
-  return words[0] + words.slice(1).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join("");
-};
+  return words[0] + words.slice(1).map(capitalize).join("");
+}
 
-const toSnakeCase = (text) =>
-  text
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9\s_-]/g, "")
-    .replace(/[\s-]+/g, "_")
-    .replace(/_+/g, "_");
+function pascalCase(text) {
+  return getWords(text).map(capitalize).join("");
+}
+
+function snakeCase(text) {
+  return getWords(text).map((word) => word.toLowerCase()).join("_");
+}
+
+function kebabCase(text) {
+  return getWords(text).map((word) => word.toLowerCase()).join("-");
+}
+
+function constantCase(text) {
+  return getWords(text).map((word) => word.toUpperCase()).join("_");
+}
+
+function dotCase(text) {
+  return getWords(text).map((word) => word.toLowerCase()).join(".");
+}
+
+function slugify(text) {
+  return kebabCase(text).replace(/-+/g, "-").replace(/^-|-$/g, "");
+}
+
+function normalizeSpaces(text) {
+  return text.replace(/[ \t]+/g, " ").replace(/\s+\n/g, "\n").replace(/\n\s+/g, "\n");
+}
+
+function removeEmptyLines(text) {
+  return text
+    .split(/\r?\n/)
+    .filter((line) => line.trim())
+    .join("\n");
+}
+
+function dedupeLines(text) {
+  const seen = new Set();
+  return text
+    .split(/\r?\n/)
+    .filter((line) => {
+      const key = line.trim();
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .join("\n");
+}
+
+function sortLines(text) {
+  return text
+    .split(/\r?\n/)
+    .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }))
+    .join("\n");
+}
+
+function reverseLines(text) {
+  return text.split(/\r?\n/).reverse().join("\n");
+}
+
+function escapeHtml(text) {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
+function unescapeHtml(text) {
+  const parser = new DOMParser();
+  return parser.parseFromString(text, "text/html").documentElement.textContent || "";
+}
+
+function encodeBase64(text) {
+  return btoa(unescape(encodeURIComponent(text)));
+}
+
+function decodeBase64(text) {
+  return decodeURIComponent(escape(atob(text)));
+}
+
+function formatJson(text) {
+  return JSON.stringify(JSON.parse(text), null, 2);
+}
+
+function minifyJson(text) {
+  return JSON.stringify(JSON.parse(text));
+}
 
 const transforms = [
-  {
-    id: "uppercase",
-    label: "ALL CAPS",
-    icon: "▲",
-    desc: "Every character uppercase",
-    fn: (t) => t.toUpperCase(),
-    preview: "HELLO WORLD",
-    color: "#FF4B4B",
-  },
-  {
-    id: "lowercase",
-    label: "all lower",
-    icon: "▼",
-    desc: "Every character lowercase",
-    fn: (t) => t.toLowerCase(),
-    preview: "hello world",
-    color: "#4B9EFF",
-  },
-  {
-    id: "titlecase",
-    label: "Title Case",
-    icon: "◆",
-    desc: "First letter of each word capitalized",
-    fn: toTitleCase,
-    preview: "Hello World Example",
-    color: "#A855F7",
-  },
-  {
-    id: "sentencecase",
-    label: "Sentence case",
-    icon: "▶",
-    desc: "First letter of each sentence capitalized",
-    fn: toSentenceCase,
-    preview: "Hello world. Next sentence.",
-    color: "#22C55E",
-  },
-  {
-    id: "togglecase",
-    label: "tOGGLE cASE",
-    icon: "⇅",
-    desc: "Swap upper ↔ lower for every character",
-    fn: toToggleCase,
-    preview: "hELLO wORLD",
-    color: "#F59E0B",
-  },
-  {
-    id: "alternating",
-    label: "aLtErNaTiNg",
-    icon: "≈",
-    desc: "Alternates upper/lower per character",
-    fn: toAlternatingCase,
-    preview: "hElLo wOrLd",
-    color: "#EC4899",
-  },
-  {
-    id: "camelcase",
-    label: "camelCase",
-    icon: "⌇",
-    desc: "camelCase for developers",
-    fn: toCamelCase,
-    preview: "helloWorldExample",
-    color: "#06B6D4",
-  },
-  {
-    id: "snakecase",
-    label: "snake_case",
-    icon: "—",
-    desc: "Words joined by underscores",
-    fn: toSnakeCase,
-    preview: "hello_world_example",
-    color: "#84CC16",
-  },
+  { id: "upper", group: "Case", name: "UPPERCASE", detail: "Convert every letter to uppercase.", run: (text) => text.toUpperCase() },
+  { id: "lower", group: "Case", name: "lowercase", detail: "Convert every letter to lowercase.", run: (text) => text.toLowerCase() },
+  { id: "title", group: "Case", name: "Title Case", detail: "Capitalize each word.", run: titleCase },
+  { id: "sentence", group: "Case", name: "Sentence case", detail: "Capitalize sentence starts.", run: sentenceCase },
+  { id: "camel", group: "Developer", name: "camelCase", detail: "Create JavaScript style names.", run: camelCase },
+  { id: "pascal", group: "Developer", name: "PascalCase", detail: "Create class/component names.", run: pascalCase },
+  { id: "snake", group: "Developer", name: "snake_case", detail: "Create underscore identifiers.", run: snakeCase },
+  { id: "kebab", group: "Developer", name: "kebab-case", detail: "Create dash separated text.", run: kebabCase },
+  { id: "constant", group: "Developer", name: "CONSTANT_CASE", detail: "Create environment-style names.", run: constantCase },
+  { id: "dot", group: "Developer", name: "dot.case", detail: "Create dotted identifiers.", run: dotCase },
+  { id: "slug", group: "Web", name: "URL slug", detail: "Create clean URL-safe slugs.", run: slugify },
+  { id: "trim", group: "Cleanup", name: "Trim edges", detail: "Remove leading and trailing space.", run: (text) => text.trim() },
+  { id: "spaces", group: "Cleanup", name: "Normalize spaces", detail: "Collapse repeated spaces.", run: normalizeSpaces },
+  { id: "empty-lines", group: "Cleanup", name: "Remove empty lines", detail: "Keep only meaningful lines.", run: removeEmptyLines },
+  { id: "dedupe", group: "Lines", name: "Dedupe lines", detail: "Remove repeated non-empty lines.", run: dedupeLines },
+  { id: "sort", group: "Lines", name: "Sort lines", detail: "Sort lines alphabetically.", run: sortLines },
+  { id: "reverse-lines", group: "Lines", name: "Reverse lines", detail: "Flip line order.", run: reverseLines },
+  { id: "url-encode", group: "Encoding", name: "URL encode", detail: "Encode text for URLs.", run: encodeURIComponent },
+  { id: "url-decode", group: "Encoding", name: "URL decode", detail: "Decode URL encoded text.", run: decodeURIComponent },
+  { id: "base64-encode", group: "Encoding", name: "Base64 encode", detail: "Encode Unicode text.", run: encodeBase64 },
+  { id: "base64-decode", group: "Encoding", name: "Base64 decode", detail: "Decode Base64 text.", run: decodeBase64 },
+  { id: "html-escape", group: "Web", name: "HTML escape", detail: "Escape HTML-sensitive symbols.", run: escapeHtml },
+  { id: "html-unescape", group: "Web", name: "HTML unescape", detail: "Restore escaped HTML symbols.", run: unescapeHtml },
+  { id: "json-format", group: "Data", name: "JSON format", detail: "Pretty-print valid JSON.", run: formatJson },
+  { id: "json-minify", group: "Data", name: "JSON minify", detail: "Compress valid JSON.", run: minifyJson },
 ];
+
+const transformMap = Object.fromEntries(transforms.map((item) => [item.id, item]));
+const groups = [...new Set(transforms.map((item) => item.group))];
+const popularTransformIds = ["title", "slug", "camel", "spaces", "dedupe", "url-encode", "json-format", "base64-encode"];
+const categories = ["Popular", ...groups];
+
+const starterPresets = [
+  { name: "Blog slug", steps: ["trim", "lower", "slug"] },
+  { name: "Git branch", steps: ["trim", "lower", "kebab"] },
+  { name: "Clean pasted notes", steps: ["spaces", "empty-lines", "trim"] },
+  { name: "API constant", steps: ["trim", "constant"] },
+];
+
+function runPipeline(text, stepIds) {
+  return stepIds.reduce(
+    (state, stepId) => {
+      if (state.error) return state;
+      const transform = transformMap[stepId];
+      if (!transform) return state;
+
+      try {
+        return { value: transform.run(state.value), error: "" };
+      } catch (error) {
+        return {
+          value: state.value,
+          error: `${transform.name} failed. Check the input format.`,
+        };
+      }
+    },
+    { value: text, error: "" }
+  );
+}
 
 function countWords(text) {
   return text.trim() ? text.trim().split(/\s+/).length : 0;
 }
 
-function fallbackCopyText(text) {
-  const textArea = document.createElement("textarea");
-  textArea.value = text;
-  textArea.setAttribute("readonly", "");
-  textArea.style.position = "fixed";
-  textArea.style.top = "-9999px";
-  textArea.style.left = "-9999px";
-  document.body.appendChild(textArea);
-  textArea.select();
-  textArea.setSelectionRange(0, text.length);
-
-  const success = document.execCommand("copy");
-  document.body.removeChild(textArea);
-
-  if (!success) {
-    throw new Error("Copy failed");
+function readPresets() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+    return Array.isArray(saved) && saved.length ? saved : starterPresets;
+  } catch {
+    return starterPresets;
   }
 }
 
 async function copyText(text) {
-  if (typeof navigator !== "undefined" && navigator.clipboard && window.isSecureContext) {
+  if (navigator.clipboard && window.isSecureContext) {
     await navigator.clipboard.writeText(text);
     return;
   }
-  fallbackCopyText(text);
+
+  const textArea = document.createElement("textarea");
+  textArea.value = text;
+  textArea.setAttribute("readonly", "");
+  textArea.style.position = "fixed";
+  textArea.style.left = "-9999px";
+  document.body.appendChild(textArea);
+  textArea.select();
+  document.execCommand("copy");
+  document.body.removeChild(textArea);
 }
 
 export default function CaseTransformer() {
   const [input, setInput] = useState("");
-  const [output, setOutput] = useState("");
-  const [activeId, setActiveId] = useState(null);
-  const [copied, setCopied] = useState(false);
-  const [flash, setFlash] = useState(false);
-  const [status, setStatus] = useState("Choose a transformation to begin.");
+  const [pipeline, setPipeline] = useState(["trim", "lower", "slug"]);
+  const [presets, setPresets] = useState(readPresets);
+  const [presetName, setPresetName] = useState("");
+  const [activeCategory, setActiveCategory] = useState("Popular");
+  const [notice, setNotice] = useState("Local protocol ready. Text stays in this browser.");
 
-  const flashTimerRef = useRef(null);
-  const copyTimerRef = useRef(null);
+  const result = useMemo(() => runPipeline(input, pipeline), [input, pipeline]);
+  const output = result.value;
 
-  const active = useMemo(
-    () => transforms.find((t) => t.id === activeId) || null,
-    [activeId]
-  );
-
-  const inputStats = useMemo(
+  const stats = useMemo(
     () => ({
-      chars: input.length,
-      words: countWords(input),
+      inputChars: input.length,
+      inputWords: countWords(input),
+      outputChars: output.length,
+      outputWords: countWords(output),
+      steps: pipeline.length,
     }),
-    [input]
+    [input, output, pipeline.length]
   );
 
-  const outputStats = useMemo(
-    () => ({
-      chars: output.length,
-      words: countWords(output),
-    }),
-    [output]
-  );
-
-  const pulseOutput = useCallback(() => {
-    if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
-    setFlash(true);
-    flashTimerRef.current = setTimeout(() => setFlash(false), 250);
-  }, []);
-
-  const apply = useCallback((transform) => {
-    setActiveId(transform.id);
-  }, []);
-
-  useEffect(() => {
-    if (!active) {
-      setOutput("");
-      return;
+  const visibleTransforms = useMemo(() => {
+    if (activeCategory === "Popular") {
+      return popularTransformIds.map((id) => transformMap[id]).filter(Boolean);
     }
 
-    const nextOutput = input ? active.fn(input) : "";
-    setOutput(nextOutput);
-    pulseOutput();
-
-    if (input) {
-      setStatus(`${active.label} applied.`);
-    } else {
-      setStatus(`Selected ${active.label}. Start typing to transform text.`);
-    }
-  }, [active, input, pulseOutput]);
+    return transforms.filter((transform) => transform.group === activeCategory);
+  }, [activeCategory]);
 
   useEffect(() => {
-    return () => {
-      if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
-      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-    };
-  }, []);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(presets));
+  }, [presets]);
+
+  useEffect(() => {
+    if (result.error) {
+      setNotice(result.error);
+    }
+  }, [result.error]);
+
+  const applySingle = (id) => {
+    setPipeline([id]);
+    setNotice(`${transformMap[id].name} selected.`);
+  };
+
+  const addStep = (id) => {
+    setPipeline((current) => [...current, id]);
+    setNotice(`${transformMap[id].name} added to the protocol.`);
+  };
+
+  const removeStep = (index) => {
+    setPipeline((current) => current.filter((_, itemIndex) => itemIndex !== index));
+    setNotice("Step removed.");
+  };
+
+  const moveStep = (index, direction) => {
+    setPipeline((current) => {
+      const next = [...current];
+      const target = index + direction;
+      if (target < 0 || target >= next.length) return current;
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
+  };
+
+  const savePreset = () => {
+    const cleanName = presetName.trim();
+    if (!cleanName || !pipeline.length) return;
+    setPresets((current) => [{ name: cleanName, steps: pipeline }, ...current.filter((item) => item.name !== cleanName)]);
+    setPresetName("");
+    setNotice(`${cleanName} saved locally.`);
+  };
+
+  const loadPreset = (preset) => {
+    setPipeline(preset.steps);
+    setNotice(`${preset.name} loaded.`);
+  };
+
+  const deletePreset = (name) => {
+    setPresets((current) => current.filter((preset) => preset.name !== name));
+    setNotice(`${name} removed.`);
+  };
 
   const handleCopy = async () => {
     if (!output) return;
-
     try {
       await copyText(output);
-      setCopied(true);
-      setStatus("Output copied to clipboard.");
-
-      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = setTimeout(() => setCopied(false), 1500);
+      setNotice("Output copied.");
     } catch {
-      setCopied(false);
-      setStatus("Copy failed. Your browser may block clipboard access here.");
+      setNotice("Copy failed. Select the output manually.");
     }
   };
 
-  const clear = () => {
-    setInput("");
-    setOutput("");
-    setActiveId(null);
-    setCopied(false);
-    setStatus("Cleared. Choose a transformation to begin again.");
+  const useAsInput = () => {
+    setInput(output);
+    setNotice("Output moved into input.");
   };
 
-  const useOutputAsInput = () => {
-    if (!output) return;
-    setInput(output);
-    setStatus("Output moved into input.");
+  const clearAll = () => {
+    setInput("");
+    setNotice("Workspace cleared.");
   };
 
   return (
-    <div style={styles.root}>
-      <div style={styles.grain} />
+    <main className="app-shell">
+      <section className="topbar" aria-label="Product status">
+        <div className="brand-lockup">
+          <div className="brand-mark" aria-hidden="true">
+            Cs
+          </div>
+          <div>
+            <p className="eyebrow">CASE SHIFTER</p>
+            <h1>Clean, convert, and ship text faster.</h1>
+            <p className="intro-copy">
+              A no-AI workspace for case conversion, cleanup, encoding, JSON formatting, and saved local workflows.
+            </p>
+          </div>
+        </div>
+        <div className="trust-strip" aria-label="Privacy promises">
+          <span>No AI</span>
+          <span>No upload</span>
+          <span>No account</span>
+          <span>Offline-ready</span>
+        </div>
+      </section>
 
-      <div style={styles.container}>
-        <header style={styles.header}>
-          <div style={styles.badge}>TEXT TRANSFORMER</div>
-          <h1 style={styles.title}>
-            <span style={styles.titleAccent}>Case</span>
-            <br />
-            Shifter
-          </h1>
-          <p style={styles.subtitle}>Click any button — instant transformation</p>
-        </header>
+      <section className="workflow-bar" aria-label="Quick workflow presets">
+        {starterPresets.map((preset) => (
+          <button type="button" key={preset.name} onClick={() => loadPreset(preset)}>
+            <span>{preset.name}</span>
+            <small>{preset.steps.map((step) => transformMap[step]?.name).filter(Boolean).join(" + ")}</small>
+          </button>
+        ))}
+      </section>
 
-        <section style={styles.inputWrapper}>
-          <label htmlFor="case-transformer-input" style={styles.label}>
-            INPUT
-          </label>
-
+      <section className="workspace-grid" aria-label="Text workspace">
+        <div className="panel editor-panel">
+          <div className="panel-header">
+            <div>
+              <p className="eyebrow">INPUT</p>
+              <h2>Paste text</h2>
+            </div>
+            <button className="ghost-button" type="button" onClick={clearAll} disabled={!input}>
+              Clear
+            </button>
+          </div>
           <textarea
-            id="case-transformer-input"
-            style={styles.textarea}
-            placeholder="Type or paste your text here…"
             value={input}
-            onChange={(e) => setInput(e.target.value)}
-            rows={6}
+            onChange={(event) => setInput(event.target.value)}
+            placeholder="Paste text, code, notes, lists, URLs, JSON, headings, or identifiers..."
             spellCheck={false}
           />
+          <div className="meta-row">
+            <span>{stats.inputChars} chars</span>
+            <span>{stats.inputWords} words</span>
+          </div>
+        </div>
 
-          <div style={styles.inputMeta}>
-            <span style={styles.charCount}>
-              {inputStats.chars} chars · {inputStats.words} words
-            </span>
-
-            <div style={styles.actionRow}>
-              {!!input && (
-                <button type="button" style={styles.clearBtn} onClick={clear}>
-                  ✕ Clear
-                </button>
-              )}
+        <div className="panel editor-panel">
+          <div className="panel-header">
+            <div>
+              <p className="eyebrow">OUTPUT</p>
+              <h2>Ready to copy</h2>
             </div>
-          </div>
-        </section>
-
-        <section style={styles.section}>
-          <div style={styles.label}>TRANSFORMATIONS</div>
-
-          <div style={styles.grid}>
-            {transforms.map((t) => {
-              const isActive = activeId === t.id;
-
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  aria-pressed={isActive}
-                  onClick={() => apply(t)}
-                  style={{
-                    ...styles.btn,
-                    borderColor: isActive ? t.color : "transparent",
-                    background: isActive ? `${t.color}18` : "rgba(255,255,255,0.04)",
-                    boxShadow: isActive ? `0 0 20px ${t.color}33` : "none",
-                  }}
-                >
-                  <span style={{ ...styles.btnIcon, color: t.color }}>{t.icon}</span>
-                  <span style={styles.btnLabel}>{t.label}</span>
-                  <span style={styles.btnDesc}>{t.desc}</span>
-                  <span style={{ ...styles.btnPreview, color: t.color, opacity: 0.8 }}>
-                    {t.preview}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
-        <section style={styles.outputWrapper}>
-          <div style={styles.outputHeader}>
-            <label htmlFor="case-transformer-output" style={styles.label}>
-              OUTPUT
-              {active && (
-                <span style={{ ...styles.activeBadge, background: active.color }}>
-                  {active.label}
-                </span>
-              )}
-            </label>
-
-            <div style={styles.actionRow}>
-              <button
-                type="button"
-                style={{
-                  ...styles.secondaryBtn,
-                  opacity: output ? 1 : 0.45,
-                  cursor: output ? "pointer" : "not-allowed",
-                }}
-                onClick={useOutputAsInput}
-                disabled={!output}
-              >
-                ↺ Use as input
+            <div className="button-row">
+              <button className="ghost-button" type="button" onClick={useAsInput} disabled={!output}>
+                Use as input
               </button>
-
-              <button
-                type="button"
-                style={{
-                  ...styles.copyBtn,
-                  background: copied ? "#22C55E" : "rgba(255,255,255,0.08)",
-                  opacity: output ? 1 : 0.45,
-                  cursor: output ? "pointer" : "not-allowed",
-                }}
-                onClick={handleCopy}
-                disabled={!output}
-              >
-                {copied ? "✓ Copied!" : "⎘ Copy"}
+              <button className="primary-button" type="button" onClick={handleCopy} disabled={!output}>
+                Copy
               </button>
             </div>
           </div>
+          <pre className={result.error ? "output-box has-error" : "output-box"}>{output || "Choose a tool or workflow to see the result."}</pre>
+          <div className="meta-row">
+            <span>{stats.outputChars} chars</span>
+            <span>{stats.outputWords} words</span>
+          </div>
+        </div>
+      </section>
 
-          <div
-            id="case-transformer-output"
-            aria-live="polite"
-            style={{
-              ...styles.outputBox,
-              borderColor: active ? `${active.color}55` : "#333",
-              background: flash ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.3)",
-            }}
-          >
-            {output || "Choose a transform and start typing…"}
+      <section className="control-grid">
+        <aside className="panel protocol-panel">
+          <div className="panel-header">
+            <div>
+              <p className="eyebrow">PROTOCOL</p>
+              <h2>{stats.steps} workflow steps</h2>
+            </div>
+            <button className="ghost-button" type="button" onClick={() => setPipeline([])} disabled={!pipeline.length}>
+              Reset
+            </button>
           </div>
 
-          <div style={styles.outputMeta}>
-            <span style={styles.charCount}>
-              {outputStats.chars} chars · {outputStats.words} words
-            </span>
-            <span style={styles.status}>{status}</span>
+          <div className="step-list">
+            {pipeline.length ? (
+              pipeline.map((stepId, index) => {
+                const step = transformMap[stepId];
+                return (
+                  <div className="step-card" key={`${stepId}-${index}`}>
+                    <span className="step-index">{String(index + 1).padStart(2, "0")}</span>
+                    <div>
+                      <strong>{step.name}</strong>
+                      <small>{step.group}</small>
+                    </div>
+                    <div className="step-actions">
+                      <button type="button" onClick={() => moveStep(index, -1)} disabled={index === 0} aria-label="Move step up">
+                        Up
+                      </button>
+                      <button type="button" onClick={() => moveStep(index, 1)} disabled={index === pipeline.length - 1} aria-label="Move step down">
+                        Down
+                      </button>
+                      <button type="button" onClick={() => removeStep(index)} aria-label="Remove step">
+                        X
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            ) : (
+              <p className="empty-state">Add tools to build a repeatable local workflow.</p>
+            )}
+          </div>
+
+          <div className="save-row">
+            <input
+              value={presetName}
+              onChange={(event) => setPresetName(event.target.value)}
+              placeholder="Preset name"
+              aria-label="Preset name"
+            />
+            <button className="primary-button" type="button" onClick={savePreset} disabled={!presetName.trim() || !pipeline.length}>
+              Save
+            </button>
+          </div>
+
+          <div className="notice" role="status">
+            {notice}
+          </div>
+        </aside>
+
+        <section className="panel library-panel">
+          <div className="panel-header">
+            <div>
+              <p className="eyebrow">TRANSFORM LIBRARY</p>
+              <h2>Choose a tool</h2>
+            </div>
+          </div>
+
+          <div className="category-tabs" role="tablist" aria-label="Transform categories">
+            {categories.map((category) => (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeCategory === category}
+                className={activeCategory === category ? "is-active" : ""}
+                key={category}
+                onClick={() => setActiveCategory(category)}
+              >
+                {category}
+              </button>
+            ))}
+          </div>
+
+          <div className="tool-grid">
+            {visibleTransforms.map((transform) => (
+              <article className="tool-card" key={transform.id}>
+                <div>
+                  <span>{transform.group}</span>
+                  <strong>{transform.name}</strong>
+                  <p>{transform.detail}</p>
+                </div>
+                <div className="tool-actions">
+                  <button type="button" onClick={() => applySingle(transform.id)}>
+                    Use now
+                  </button>
+                  <button type="button" onClick={() => addStep(transform.id)}>
+                    Add step
+                  </button>
+                </div>
+              </article>
+            ))}
           </div>
         </section>
-      </div>
-    </div>
+
+        <aside className="panel preset-panel">
+          <div className="panel-header">
+            <div>
+              <p className="eyebrow">PRESETS</p>
+              <h2>Saved locally</h2>
+            </div>
+          </div>
+          <div className="preset-list">
+            {presets.map((preset) => (
+              <div className="preset-card" key={preset.name}>
+                <button type="button" onClick={() => loadPreset(preset)}>
+                  <strong>{preset.name}</strong>
+                  <small>{preset.steps.map((step) => transformMap[step]?.name).filter(Boolean).join(" / ")}</small>
+                </button>
+                <button className="delete-button" type="button" onClick={() => deletePreset(preset.name)} aria-label={`Delete ${preset.name}`}>
+                  X
+                </button>
+              </div>
+            ))}
+          </div>
+        </aside>
+      </section>
+
+      <section className="protocol-statement" aria-label="Protocol principles">
+        <div>
+          <p className="eyebrow">THE STANDARD</p>
+          <h2>Built for the daily paste, clean, copy loop.</h2>
+        </div>
+        <p>
+          The interface keeps common actions visible, gives immediate feedback, and runs every
+          transformation inside the browser. No AI, no upload, no account, no hidden server step.
+        </p>
+      </section>
+    </main>
   );
 }
-
-const styles = {
-  root: {
-    minHeight: "100vh",
-    background:
-      "radial-gradient(circle at top, rgba(255,75,75,0.08), transparent 30%), #0C0C0F",
-    fontFamily: "'JetBrains Mono', 'Courier New', Courier, monospace",
-    position: "relative",
-    overflow: "hidden",
-    color: "#E8E8E0",
-  },
-  grain: {
-    position: "fixed",
-    inset: 0,
-    backgroundImage:
-      `url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='0.035'/%3E%3C/svg%3E")`,
-    backgroundRepeat: "repeat",
-    backgroundSize: "128px",
-    pointerEvents: "none",
-    zIndex: 0,
-  },
-  container: {
-    position: "relative",
-    zIndex: 1,
-    maxWidth: 860,
-    margin: "0 auto",
-    padding: "48px 24px 80px",
-  },
-  header: {
-    marginBottom: 40,
-  },
-  badge: {
-    display: "inline-block",
-    fontSize: 10,
-    fontWeight: 700,
-    letterSpacing: "0.25em",
-    color: "#FF4B4B",
-    border: "1px solid #FF4B4B44",
-    padding: "4px 12px",
-    borderRadius: 2,
-    marginBottom: 16,
-  },
-  title: {
-    fontSize: "clamp(48px, 10vw, 80px)",
-    fontWeight: 900,
-    lineHeight: 0.9,
-    margin: "0 0 12px",
-    letterSpacing: "-0.03em",
-    fontFamily: "Georgia, 'Times New Roman', serif",
-    color: "#F0EFE8",
-  },
-  titleAccent: {
-    color: "#FF4B4B",
-  },
-  subtitle: {
-    color: "#7A7A72",
-    fontSize: 14,
-    letterSpacing: "0.05em",
-    margin: 0,
-  },
-  label: {
-    display: "flex",
-    alignItems: "center",
-    gap: 8,
-    fontSize: 10,
-    fontWeight: 700,
-    letterSpacing: "0.2em",
-    color: "#777",
-    marginBottom: 10,
-  },
-  activeBadge: {
-    fontSize: 9,
-    padding: "3px 8px",
-    borderRadius: 2,
-    color: "#fff",
-    fontWeight: 700,
-    letterSpacing: "0.15em",
-  },
-  inputWrapper: {
-    marginBottom: 32,
-  },
-  textarea: {
-    width: "100%",
-    background: "rgba(255,255,255,0.03)",
-    border: "1px solid #222",
-    borderRadius: 8,
-    color: "#E8E8E0",
-    fontFamily: "'JetBrains Mono', 'Courier New', Courier, monospace",
-    fontSize: 15,
-    lineHeight: 1.7,
-    padding: "16px 18px",
-    resize: "vertical",
-    boxSizing: "border-box",
-    minHeight: 140,
-  },
-  inputMeta: {
-    display: "flex",
-    justifyContent: "space-between",
-    alignItems: "center",
-    gap: 12,
-    marginTop: 10,
-    flexWrap: "wrap",
-  },
-  outputMeta: {
-    display: "flex",
-    justifyContent: "space-between",
-    alignItems: "center",
-    gap: 12,
-    marginTop: 10,
-    flexWrap: "wrap",
-  },
-  status: {
-    fontSize: 11,
-    color: "#666",
-    letterSpacing: "0.04em",
-  },
-  charCount: {
-    fontSize: 11,
-    color: "#555",
-    letterSpacing: "0.05em",
-  },
-  actionRow: {
-    display: "flex",
-    alignItems: "center",
-    gap: 8,
-    flexWrap: "wrap",
-  },
-  clearBtn: {
-    background: "none",
-    border: "1px solid #333",
-    color: "#A5A5A0",
-    fontSize: 11,
-    padding: "6px 10px",
-    borderRadius: 4,
-    cursor: "pointer",
-    letterSpacing: "0.05em",
-    fontFamily: "'JetBrains Mono', 'Courier New', Courier, monospace",
-  },
-  section: {
-    marginBottom: 32,
-  },
-  grid: {
-    display: "grid",
-    gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))",
-    gap: 10,
-  },
-  btn: {
-    display: "flex",
-    flexDirection: "column",
-    alignItems: "flex-start",
-    gap: 4,
-    padding: "14px 16px",
-    border: "1px solid transparent",
-    borderRadius: 8,
-    cursor: "pointer",
-    textAlign: "left",
-    transition: "all 0.18s ease",
-    position: "relative",
-    overflow: "hidden",
-    color: "#E8E8E0",
-  },
-  btnIcon: {
-    fontSize: 16,
-    lineHeight: 1,
-  },
-  btnLabel: {
-    fontSize: 13,
-    fontWeight: 700,
-    color: "#E8E8E0",
-    letterSpacing: "0.02em",
-  },
-  btnDesc: {
-    fontSize: 10,
-    color: "#777",
-    lineHeight: 1.4,
-    letterSpacing: "0.03em",
-  },
-  btnPreview: {
-    fontSize: 10,
-    marginTop: 2,
-    fontStyle: "italic",
-  },
-  outputWrapper: {
-    marginTop: 8,
-  },
-  outputHeader: {
-    display: "flex",
-    justifyContent: "space-between",
-    alignItems: "center",
-    gap: 12,
-    marginBottom: 10,
-    flexWrap: "wrap",
-  },
-  copyBtn: {
-    border: "none",
-    color: "#E8E8E0",
-    fontSize: 12,
-    padding: "8px 14px",
-    borderRadius: 6,
-    letterSpacing: "0.05em",
-    fontFamily: "'JetBrains Mono', 'Courier New', Courier, monospace",
-    transition: "all 0.2s",
-  },
-  secondaryBtn: {
-    border: "1px solid #333",
-    background: "transparent",
-    color: "#D0D0CA",
-    fontSize: 12,
-    padding: "7px 12px",
-    borderRadius: 6,
-    letterSpacing: "0.05em",
-    fontFamily: "'JetBrains Mono', 'Courier New', Courier, monospace",
-  },
-  outputBox: {
-    background: "rgba(0,0,0,0.3)",
-    border: "1px solid #333",
-    borderRadius: 8,
-    padding: "18px 20px",
-    fontSize: 15,
-    lineHeight: 1.7,
-    minHeight: 100,
-    wordBreak: "break-word",
-    whiteSpace: "pre-wrap",
-    userSelect: "all",
-    transition: "background 0.2s ease, border-color 0.2s ease",
-  },
-};
